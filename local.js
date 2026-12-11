@@ -22,3 +22,18 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 (async()=>{try{const id=await dbAction('settings','get',['last']);const r=id&&await dbAction('notes','get',[id]);if(r&&valid(r.data))await activate(r.data,id);else if(legacyNote&&valid(legacyNote))await activate(legacyNote,crypto.randomUUID());else cloudIndicator('新規またはノート一覧から始めてください')}catch(e){cloudIndicator('端末保存を読み込めません：'+e.message,'error')}})();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
 async function importBackup(data){if(!data.length||!data.every(valid))throw Error('バックアップ内に対応していないノートがあります。追加は行っていません。');if(!confirm(data.length+'件のノートを追加しますか？既存ノートは上書きしません。'))return;if(currentId&&!await flushChanges())return;const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;const signature=v=>JSON.stringify(canonical(v));const existing=await dbAction('notes','getAll');const seen=new Set(existing.map(r=>signature(r.data)));const records=[];for(const d of data){const m=structuredClone(d);m.fileName=m.fileName||'名称未設定';const key=signature(m);if(seen.has(key))continue;seen.add(key);records.push({id:crypto.randomUUID(),updated:Date.now(),data:m})}if(records.length){const db=await openDB();try{await new Promise((resolve,reject)=>{const tx=db.transaction(['notes','settings'],'readwrite');for(const r of records)tx.objectStore('notes').add(r);tx.objectStore('settings').put(records[0].id,'last');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}await activate(records[0].data,records[0].id)}$('cloud-dialog').close();cloudIndicator(records.length+'件を追加しました（重複 '+(data.length-records.length)+'件）','ok');}
+
+let selectedNoteFolder=null,portableFolderFiles=null;
+async function listSelectedFolder(){
+ const list=$('cloud-list');list.replaceChildren();
+ const items=[];
+ if(selectedNoteFolder){for await(const [name,handle] of selectedNoteFolder.entries())if(handle.kind==='file'&&/\.json$/i.test(name))items.push({name,handle})}
+ else for(const file of portableFolderFiles||[])if(/\.json$/i.test(file.name))items.push({name:file.webkitRelativePath||file.name,file});
+ items.sort((a,b)=>a.name.localeCompare(b.name,'ja',{numeric:true}));
+ for(const item of items){const button=document.createElement('button');button.className='cloud-file';button.textContent=item.name;button.onclick=async()=>{try{const file=item.file||await item.handle.getFile();const data=JSON.parse(await file.text());if(!valid(data))throw Error('英文ノートのJSON形式ではありません。');if(currentId&&!await flushChanges())return;data.fileName=data.fileName||file.name;await activate(data,crypto.randomUUID(),item.handle||null);$('cloud-dialog').close()}catch(e){$('cloud-message').textContent=e.message}};list.append(button)}
+ $('cloud-message').textContent=(selectedNoteFolder?.name||'選択したフォルダ')+'：'+items.length+'件のJSON。必要なファイルを選択してください。';
+ if(!$('cloud-dialog').open)$('cloud-dialog').showModal();
+}
+$('open-folder').onclick=async()=>{try{if(!window.showDirectoryPicker){$('note-folder').click();return}selectedNoteFolder=await showDirectoryPicker({mode:'readwrite'});portableFolderFiles=null;await listSelectedFolder()}catch(e){if(e.name!=='AbortError')$('cloud-message').textContent=e.message}};
+$('note-folder').onchange=async e=>{if(e.target.files.length){selectedNoteFolder=null;portableFolderFiles=Array.from(e.target.files);await listSelectedFolder()}e.target.value=''};
+const folderReturn=document.createElement('button');folderReturn.textContent='選択中のフォルダ';folderReturn.onclick=()=>listSelectedFolder().catch(e=>$('cloud-message').textContent=e.message);$('open-folder').after(folderReturn);
