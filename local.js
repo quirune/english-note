@@ -40,11 +40,10 @@ function enqueue(){
  cloudIndicator('保存中…');
  pendingWrites=pendingWrites.catch(()=>false).then(async()=>{
   try{
-   const prev=await dbAction('notes','get',[id]);
-   if(prev&&prev.baseline!==undefined)record.baseline=prev.baseline;
-   await dbAction('notes','put',[record],true);
+   const saved=await updateRecord(id,r=>({...record,baseline:r.baseline!==undefined?r.baseline:record.baseline}));
+   if(!saved)throw Error('ノートの端末内コピーが見つかりません');
    if(currentId===id){storedVersion=version;cloudIndicator('端末に保存済み','ok')}
-   syncExternal(record);
+   syncExternal(saved);
    return true;
   }catch(e){if(currentId===id)cloudIndicator('端末への保存失敗：'+e.message,'error');return false}
  });
@@ -104,6 +103,7 @@ $('note-select').onchange=async()=>{if($('note-select').disabled)return;$('note-
 $('open-folder').onclick=async()=>{try{if(!window.showDirectoryPicker){$('note-folder').click();return}selectedNoteFolder=await showDirectoryPicker({mode:'readwrite'});portableFolderFiles=[];await dbAction('settings','put',[selectedNoteFolder,'folder'],true);await dbAction('settings','delete',['portable-folder'],true);await readFolder();await refreshChoices();cloudIndicator('フォルダを開きました')}catch(e){if(e.name!=='AbortError')cloudIndicator(e.message,'error')}};
 $('note-folder').onchange=async e=>{try{if(e.target.files.length){selectedNoteFolder=null;portableFolderFiles=Array.from(e.target.files);await dbAction('settings','put',[portableFolderFiles.map(file=>({file,path:file.webkitRelativePath||file.name})),'portable-folder'],true);await dbAction('settings','delete',['folder'],true);await readFolder();await refreshChoices()}}catch(e){cloudIndicator(e.message,'error')}finally{e.target.value=''}};
 $('open-json').onclick=async()=>{try{if(window.showOpenFilePicker){const [h]=await showOpenFilePicker({types:[{description:'英文ノート',accept:{'application/json':['.json']}}]});await importFile(await h.getFile(),h)}else $('note-file').click()}catch(e){if(e.name!=='AbortError')cloudIndicator(e.message,'error')}};
+$('import-copy').onclick=()=>$('note-file').click();
 $('note-file').onchange=async e=>{try{if(e.target.files[0])await importFile(e.target.files[0])}catch(e){cloudIndicator(e.message,'error')}finally{e.target.value=''}};
 $('rename-note').onclick=()=>{if(!currentId)return;const name=prompt('ノート名（ファイル名は変更しません）',model.fileName);if(name?.trim()){model.fileName=name.trim();title();persist();refreshChoices()}};
 $('open-menu').onclick=()=>{$('open-panel').hidden=!$('open-panel').hidden;$('more-panel').hidden=true};$('more-menu').onclick=()=>{$('more-panel').hidden=!$('more-panel').hidden;$('open-panel').hidden=true};document.addEventListener('click',e=>{if(!e.target.closest('.menu-wrap')||e.target.closest('.menu-panel button')){$('open-panel').hidden=true;$('more-panel').hidden=true}});
@@ -121,5 +121,5 @@ $('restore-last').onchange=async e=>{await dbAction('settings','put',[e.target.c
 
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});$('install-app').onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null}else $('install-dialog').showModal()};$('close-install').onclick=()=>$('install-dialog').close();
 (async()=>{try{const h=await dbAction('settings','get',['folder']);if(h&&await h.queryPermission({mode:'read'})==='granted')selectedNoteFolder=h;else {const saved=await dbAction('settings','get',['portable-folder'])||[];portableFolderFiles=saved.map(x=>{if(x.file){const f=new File([x.file],x.file.name,{type:x.file.type,lastModified:x.file.lastModified});Object.defineProperty(f,'webkitRelativePath',{value:x.path});return f}return x})}await readFolder();const id=await dbAction('settings','get',['last']);const r=id&&await dbAction('notes','get',[id]);if(r&&valid(r.data)&&await dbAction('settings','get',['restore-last'])===true)await openRecord(r);else if(!id&&legacyNote&&valid(legacyNote)&&await dbAction('settings','get',['restore-last'])===true)await activate(legacyNote,crypto.randomUUID(),null,null,true);await refreshChoices()}catch(e){cloudIndicator('復元できません：'+e.message,'error')}})();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(console.warn);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(console.warn);
 
